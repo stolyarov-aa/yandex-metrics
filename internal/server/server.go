@@ -39,6 +39,10 @@ func (s *Server) createRouter() http.Handler {
 	r.Get("/", hub.GetAllMetricsHandler)
 	r.Get("/value/{type}/{name}", hub.GetMetricHandler)
 	r.Post("/update/{type}/{name}/{value}", hub.UpdateMetricHandler)
+	r.Post("/update", hub.UpdateMetricJSONHandler)
+	r.Post("/update/", hub.UpdateMetricJSONHandler)
+	r.Post("/value", hub.GetMetricJSONHandler)
+	r.Post("/value/", hub.GetMetricJSONHandler)
 
 	return r
 }

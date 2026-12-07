@@ -3,9 +3,11 @@ package handler
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stolyarov-aa/yandex-metrics/internal/repository"
 	"github.com/stolyarov-aa/yandex-metrics/internal/storage"
 )
 
@@ -104,39 +106,95 @@ func TestUpdateMetricHandler_InvalidType(t *testing.T) {
 	}
 }
 
-// func TestUpdateMetricHandler_ContentType(t *testing.T) {
-// 	t.Parallel()
+func newJSONTestRouter(store repository.MemStorageIntf) *chi.Mux {
+	r := chi.NewRouter()
+	hub := &HandlerHub{store: store}
+	r.Post("/update", hub.UpdateMetricJSONHandler)
+	return r
+}
 
-// 	router := newTestRouter()
+func TestUpdateMetricJSONHandler(t *testing.T) {
+	t.Parallel()
 
-// 	tests := []struct {
-// 		name        string
-// 		metricType  string
-// 		metricValue string
-// 		contentType string
-// 		wantStatus  int
-// 	}{
-// 		{"text/plain", "gauge", "123.45", "text/plain", http.StatusOK},
-// 		{"text/plain с charset", "gauge", "123.45", "text/plain; charset=utf-8", http.StatusUnsupportedMediaType},
-// 		{"application/json", "gauge", "123.45", "application/json", http.StatusUnsupportedMediaType},
-// 		{"нет заголовка (gauge)", "gauge", "123.45", "", http.StatusUnsupportedMediaType},
-// 		{"нет заголовка (counter)", "counter", "123", "", http.StatusUnsupportedMediaType},
-// 	}
+	store := storage.NewMemStorage()
+	router := newJSONTestRouter(store)
 
-// 	for _, tt := range tests {
-// 		t.Run(tt.name, func(t *testing.T) {
-// 			url := "/update/" + tt.metricType + "/test/" + tt.metricValue
-// 			req := httptest.NewRequest(http.MethodPost, url, nil)
-// 			if tt.contentType != "" {
-// 				req.Header.Set("Content-Type", tt.contentType)
-// 			}
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/update", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
 
-// 			w := httptest.NewRecorder()
-// 			router.ServeHTTP(w, req)
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus int
+	}{
+		{"одиночный gauge", `{"id":"jg","type":"gauge","value":12.5}`, http.StatusOK},
+		{"одиночный counter", `{"id":"jc","type":"counter","delta":5}`, http.StatusOK},
+		{"массив метрик", `[{"id":"a1","type":"gauge","value":1},{"id":"a2","type":"counter","delta":2}]`, http.StatusOK},
+		{"битый JSON", `{bad`, http.StatusBadRequest},
+		{"неверный type", `{"id":"x","type":"wrong","value":1}`, http.StatusBadRequest},
+		{"пустой id", `{"id":"","type":"gauge","value":1}`, http.StatusNotFound},
+		{"gauge без value", `{"id":"x","type":"gauge"}`, http.StatusBadRequest},
+		{"counter без delta", `{"id":"x","type":"counter"}`, http.StatusBadRequest},
+	}
 
-// 			if w.Code != tt.wantStatus {
-// 				t.Errorf("ожидался статус %d, получено %d (Body: %s)", tt.wantStatus, w.Code, w.Body.String())
-// 			}
-// 		})
-// 	}
-// }
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := post(tt.body)
+			if w.Code != tt.wantStatus {
+				t.Errorf("ожидался статус %d, получено %d (Body: %s)", tt.wantStatus, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateMetricJSONHandler_CounterAccumulates(t *testing.T) {
+	t.Parallel()
+
+	store := storage.NewMemStorage()
+	router := newJSONTestRouter(store)
+
+	post := func(body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/update", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	if code := post(`{"id":"jc","type":"counter","delta":5}`); code != http.StatusOK {
+		t.Fatalf("первый update: статус %d", code)
+	}
+	if code := post(`{"id":"jc","type":"counter","delta":3}`); code != http.StatusOK {
+		t.Fatalf("второй update: статус %d", code)
+	}
+
+	v, ok := store.GetCounterMetric("jc")
+	if !ok || v != 8 {
+		t.Errorf("ожидалась сумма 8, получено %v (ok=%v)", v, ok)
+	}
+}
+
+func TestUpdateMetricJSONHandler_GaugeStored(t *testing.T) {
+	t.Parallel()
+
+	store := storage.NewMemStorage()
+	router := newJSONTestRouter(store)
+
+	req := httptest.NewRequest(http.MethodPost, "/update", strings.NewReader(`{"id":"jg","type":"gauge","value":12.5}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("статус %d, тело %s", w.Code, w.Body.String())
+	}
+	v, ok := store.GetGaugeMetric("jg")
+	if !ok || v != 12.5 {
+		t.Errorf("значение не записано: %v (ok=%v)", v, ok)
+	}
+}

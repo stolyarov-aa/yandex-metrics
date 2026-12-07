@@ -2,9 +2,10 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,16 +16,21 @@ import (
 
 type testServer struct {
 	*httptest.Server
-	mu    sync.Mutex
-	paths []string
+	mu      sync.Mutex
+	paths   []string
+	bodies  []string
+	jsonCTs []bool
 }
 
 func newTestServer(t *testing.T, status int) *testServer {
 	t.Helper()
 	ts := &testServer{}
 	ts.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		ts.mu.Lock()
 		ts.paths = append(ts.paths, r.URL.Path)
+		ts.bodies = append(ts.bodies, string(body))
+		ts.jsonCTs = append(ts.jsonCTs, r.Header.Get("Content-Type") == "application/json")
 		ts.mu.Unlock()
 		w.WriteHeader(status)
 	}))
@@ -38,14 +44,10 @@ func (ts *testServer) Paths() []string {
 	return append([]string(nil), ts.paths...)
 }
 
-func (ts *testServer) CountPrefix(prefix string) int {
-	n := 0
-	for _, p := range ts.Paths() {
-		if strings.HasPrefix(p, prefix) {
-			n++
-		}
-	}
-	return n
+func (ts *testServer) Bodies() []string {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return append([]string(nil), ts.bodies...)
 }
 
 func TestNew(t *testing.T) {
@@ -167,9 +169,8 @@ func TestGetMetrics(t *testing.T) {
 
 func TestSend(t *testing.T) {
 	type want struct {
-		gauges   int
-		counters int
-		paths    []string
+		updates int
+		metrics int
 	}
 	tests := []struct {
 		name     string
@@ -181,23 +182,16 @@ func TestSend(t *testing.T) {
 			name:     "gauge и counter",
 			gauges:   map[string]float64{"TestGauge": 42},
 			counters: map[string]int64{"TestCounter": 10},
-			want: want{
-				gauges:   1,
-				counters: 1,
-				paths:    []string{"/update/gauge/TestGauge/42", "/update/counter/TestCounter/10"},
-			},
+			want:     want{updates: 1, metrics: 2},
 		},
 		{
 			name:   "дробный gauge",
 			gauges: map[string]float64{"Frac": 0.125},
-			want: want{
-				gauges: 1,
-				paths:  []string{"/update/gauge/Frac/0.125"},
-			},
+			want:   want{updates: 1, metrics: 1},
 		},
 		{
 			name: "пустое хранилище",
-			want: want{},
+			want: want{updates: 0, metrics: 0},
 		},
 	}
 	for _, test := range tests {
@@ -215,11 +209,50 @@ func TestSend(t *testing.T) {
 
 			a.send()
 
-			assert.Equal(t, test.want.gauges, srv.CountPrefix("/update/gauge/"))
-			assert.Equal(t, test.want.counters, srv.CountPrefix("/update/counter/"))
-			assert.ElementsMatch(t, test.want.paths, srv.Paths())
+			assert.Equal(t, test.want.updates, len(srv.Paths()))
+			if test.want.updates > 0 {
+				assert.Equal(t, "/update", srv.Paths()[0])
+				assert.True(t, srv.jsonCTs[0])
+
+				var batch []struct {
+					ID    string   `json:"id"`
+					MType string   `json:"type"`
+					Delta *int64   `json:"delta"`
+					Value *float64 `json:"value"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(srv.bodies[0]), &batch))
+				assert.Len(t, batch, test.want.metrics)
+			}
 		})
 	}
+}
+
+func TestSend_CounterDelta(t *testing.T) {
+	srv := newTestServer(t, http.StatusOK)
+	a, err := New(srv.Listener.Addr().String(), 1, 1)
+	require.NoError(t, err)
+
+	require.NoError(t, a.store.AddCounterMetric("PollCount", 1))
+	a.send()
+
+	require.NoError(t, a.store.AddCounterMetric("PollCount", 1))
+	a.send()
+
+	var total int64
+	for _, body := range srv.Bodies() {
+		var batch []struct {
+			ID    string `json:"id"`
+			MType string `json:"type"`
+			Delta *int64 `json:"delta"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &batch))
+		for _, m := range batch {
+			if m.ID == "PollCount" && m.MType == "counter" && m.Delta != nil {
+				total += *m.Delta
+			}
+		}
+	}
+	assert.Equal(t, int64(2), total, "сумма дельт должна равняться числу инкрементов (по 1), а не абсолютному значению")
 }
 
 func TestRun(t *testing.T) {
@@ -270,9 +303,7 @@ func TestRun(t *testing.T) {
 
 			if test.want.requests {
 				require.Eventually(t, func() bool {
-					return srv.CountPrefix("/update/counter/PollCount/") > 0 &&
-						srv.CountPrefix("/update/gauge/RandomValue/") > 0 &&
-						srv.CountPrefix("/update/gauge/HeapAlloc/") > 0
+					return len(srv.Paths()) > 0 && srv.Paths()[0] == "/update"
 				}, 2*time.Second, 10*time.Millisecond, "агент не отправил метрики")
 			} else {
 				time.Sleep(3 * test.reportInterval)

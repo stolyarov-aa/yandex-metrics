@@ -1,14 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
 	"math/rand"
 	"net/http"
-	"strconv"
 	"time"
 
+	models "github.com/stolyarov-aa/yandex-metrics/internal/model"
 	"github.com/stolyarov-aa/yandex-metrics/internal/repository"
 	"github.com/stolyarov-aa/yandex-metrics/internal/service"
 	"github.com/stolyarov-aa/yandex-metrics/internal/storage"
@@ -20,6 +21,7 @@ type Agent struct {
 	pollInterval   time.Duration
 	reportInterval time.Duration
 	httpClient     *http.Client
+	sent           map[string]int64
 }
 
 func New(serverAddr string, pollInterval int, reportInterval int) (*Agent, error) {
@@ -53,6 +55,7 @@ func New(serverAddr string, pollInterval int, reportInterval int) (*Agent, error
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
+		sent: make(map[string]int64),
 	}
 	return a, nil
 }
@@ -98,37 +101,89 @@ func (a *Agent) getMetrics() {
 	a.store.AddCounterMetric("PollCount", 1)
 }
 
+// func (a *Agent) send() {
+// 	fnSend := func(metricType, metricName, metricValue string) {
+// 		statusCode, err := a.sendMetric(metricType, metricName, metricValue)
+// 		if err != nil {
+// 			log.Printf("Ошибка при отправке %s-метрики %q: %v", metricType, metricName, err)
+// 		} else {
+// 			log.Printf("%s-метрика %q отправлена, статус: %d", metricType, metricName, statusCode)
+// 		}
+// 	}
+
+// 	for name, value := range a.store.GetAllGaugeMetrics() {
+// 		fnSend("gauge", name, strconv.FormatFloat(value, 'g', 10, 64))
+// 	}
+// 	for name, value := range a.store.GetAllCounterMetrics() {
+// 		fnSend("counter", name, strconv.FormatInt(value, 10))
+// 	}
+// }
+
+// func (a *Agent) sendMetric(metricType, metricName, metricValue string) (int, error) {
+// 	url := fmt.Sprintf("%s/update/%s/%s/%s", a.serverAddr, metricType, metricName, metricValue)
+// 	req, err := http.NewRequest("POST", url, nil)
+// 	if err != nil {
+// 		return 0, err
+// 	}
+// 	req.Header.Set("Content-Type", "text/plain")
+
+// 	resp, err := a.httpClient.Do(req)
+// 	if err != nil {
+// 		return 0, err
+// 	}
+// 	defer resp.Body.Close()
+
+// 	return resp.StatusCode, nil
+// }
+
 func (a *Agent) send() {
-	fnSend := func(metricType, metricName, metricValue string) {
-		statusCode, err := a.sendMetric(metricType, metricName, metricValue)
-		if err != nil {
-			log.Printf("Ошибка при отправке %s-метрики %q: %v", metricType, metricName, err)
-		} else {
-			log.Printf("%s-метрика %q отправлена, статус: %d", metricType, metricName, statusCode)
-		}
-	}
+	metrics := []models.Metrics{}
 
 	for name, value := range a.store.GetAllGaugeMetrics() {
-		fnSend("gauge", name, strconv.FormatFloat(value, 'g', 10, 64))
+		metrics = append(metrics, models.Metrics{ID: name, MType: "gauge", Value: &value})
 	}
 	for name, value := range a.store.GetAllCounterMetrics() {
-		fnSend("counter", name, strconv.FormatInt(value, 10))
+		delta := value - a.sent[name]
+		if delta == 0 {
+			continue
+		}
+		metrics = append(metrics, models.Metrics{ID: name, MType: "counter", Delta: &delta})
 	}
-}
 
-func (a *Agent) sendMetric(metricType, metricName, metricValue string) (int, error) {
-	url := fmt.Sprintf("%s/update/%s/%s/%s", a.serverAddr, metricType, metricName, metricValue)
-	req, err := http.NewRequest("POST", url, nil)
-	if err != nil {
-		return 0, err
+	if len(metrics) == 0 {
+		return
 	}
-	req.Header.Set("Content-Type", "text/plain")
+
+	var buf bytes.Buffer
+	if err := service.JsonMarshal(&buf, metrics); err != nil {
+		log.Printf("Ошибка при сериализации метрик: %v", err)
+		return
+	}
+
+	req, err := http.NewRequest(http.MethodPost, a.serverAddr+"/update", &buf)
+	if err != nil {
+		log.Printf("Ошибка при формировании запроса: %v", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return 0, err
+		log.Printf("Ошибка при отправке метрик: %v", err)
+		return
 	}
 	defer resp.Body.Close()
 
-	return resp.StatusCode, nil
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("Сервер ответил статусом %d", resp.StatusCode)
+		return
+	}
+
+	for _, m := range metrics {
+		if m.MType == "counter" {
+			name, _ := a.store.GetCounterMetric(m.ID)
+			a.sent[m.ID] = name
+		}
+	}
+	log.Printf("Отправлено метрик: %d", len(metrics))
 }
