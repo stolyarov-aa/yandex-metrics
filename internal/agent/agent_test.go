@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,17 +23,30 @@ type testServer struct {
 	paths   []string
 	bodies  []string
 	jsonCTs []bool
+	gzipEnc []bool
 }
 
 func newTestServer(t *testing.T, status int) *testServer {
 	t.Helper()
 	ts := &testServer{}
 	ts.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		reader := io.Reader(r.Body)
+		isGzip := strings.Contains(r.Header.Get("Content-Encoding"), "gzip")
+		if isGzip {
+			zr, err := gzip.NewReader(r.Body)
+			if err != nil {
+				http.Error(w, "bad gzip", http.StatusBadRequest)
+				return
+			}
+			defer zr.Close()
+			reader = zr
+		}
+		body, _ := io.ReadAll(reader)
 		ts.mu.Lock()
 		ts.paths = append(ts.paths, r.URL.Path)
 		ts.bodies = append(ts.bodies, string(body))
 		ts.jsonCTs = append(ts.jsonCTs, r.Header.Get("Content-Type") == "application/json")
+		ts.gzipEnc = append(ts.gzipEnc, isGzip)
 		ts.mu.Unlock()
 		w.WriteHeader(status)
 	}))
@@ -48,6 +64,12 @@ func (ts *testServer) Bodies() []string {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	return append([]string(nil), ts.bodies...)
+}
+
+func (ts *testServer) GzipEncodings() []bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return append([]bool(nil), ts.gzipEnc...)
 }
 
 func TestNew(t *testing.T) {
@@ -78,7 +100,7 @@ func TestNew(t *testing.T) {
 			pollInterval:   5,
 			reportInterval: 20,
 			want: want{
-				serverAddr:     "http://127.0.0.1:9090", // New добавляет схему
+				serverAddr:     "http://127.0.0.1:9090",
 				pollInterval:   5 * time.Second,
 				reportInterval: 20 * time.Second,
 			},
@@ -158,7 +180,7 @@ func TestGetMetrics(t *testing.T) {
 			rnd, ok := a.store.GetGaugeMetric("RandomValue")
 			require.True(t, ok, "нет метрики RandomValue")
 			assert.GreaterOrEqual(t, rnd, 0.0)
-			assert.Less(t, rnd, 1.0) // rand.Float64() возвращает [0, 1)
+			assert.Less(t, rnd, 1.0)
 
 			heapAlloc, ok := a.store.GetGaugeMetric("HeapAlloc")
 			require.True(t, ok, "нет метрики HeapAlloc")
@@ -213,6 +235,7 @@ func TestSend(t *testing.T) {
 			if test.want.updates > 0 {
 				assert.Equal(t, "/update", srv.Paths()[0])
 				assert.True(t, srv.jsonCTs[0])
+				assert.True(t, srv.gzipEnc[0], "тело запроса должно отправляться в gzip")
 
 				var batch []struct {
 					ID    string   `json:"id"`
@@ -253,6 +276,44 @@ func TestSend_CounterDelta(t *testing.T) {
 		}
 	}
 	assert.Equal(t, int64(2), total, "сумма дельт должна равняться числу инкрементов (по 1), а не абсолютному значению")
+}
+
+func TestSend_GzipOnWire(t *testing.T) {
+	var rawBody atomic.Value
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rawBody.Store(string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	a, err := New(strings.TrimPrefix(ts.URL, "http://"), 1, 1)
+	require.NoError(t, err)
+	require.NoError(t, a.store.SetGaugeMetric("G", 1.5))
+
+	a.send()
+
+	raw, _ := rawBody.Load().(string)
+	require.NotEmpty(t, raw)
+
+	var probe any
+	err = json.Unmarshal([]byte(raw), &probe)
+	assert.Error(t, err, "тело должно быть сжато (не JSON)")
+
+	zr, err := gzip.NewReader(strings.NewReader(raw))
+	require.NoError(t, err)
+	defer zr.Close()
+
+	var batch []struct {
+		ID    string   `json:"id"`
+		Value *float64 `json:"value"`
+	}
+	require.NoError(t, json.NewDecoder(zr).Decode(&batch))
+	require.Len(t, batch, 1)
+	assert.Equal(t, "G", batch[0].ID)
+	require.NotNil(t, batch[0].Value)
+	assert.InDelta(t, 1.5, *batch[0].Value, 1e-9)
 }
 
 func TestRun(t *testing.T) {

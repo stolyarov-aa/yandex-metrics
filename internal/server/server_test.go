@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -118,7 +121,7 @@ func TestRouterUpdate(t *testing.T) {
 	t.Parallel()
 
 	type want struct {
-		codes []int // допустимые коды ответа
+		codes []int
 	}
 	tests := []struct {
 		name   string
@@ -367,5 +370,120 @@ func TestRouterJSON(t *testing.T) {
 				t.Errorf("ожидался статус %d, получено %d (Body: %s)", test.req.code, w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func doGzipRequest(t *testing.T, h http.Handler, method, path, body string, acceptEncoding string) *http.Response {
+	t.Helper()
+
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	req.Header.Set("Content-Type", "application/json")
+	if acceptEncoding != "" {
+		req.Header.Set("Accept-Encoding", acceptEncoding)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	return rec.Result()
+}
+
+func TestRouterGzip(t *testing.T) {
+	t.Parallel()
+
+	r := newTestRouter(t)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/update", strings.NewReader(`{"id":"gz","type":"gauge","value":1.5}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("подготовка: статус %d, тело %s", rec.Code, rec.Body.String())
+	}
+
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	if _, err := gw.Write([]byte(`{"id":"gz2","type":"counter","delta":7}`)); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/update", &buf)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("gzip-update: ожидался %d, получен %d (Body: %s)", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	res := doGzipRequest(t, r, http.MethodPost, "/value", `{"id":"gz","type":"gauge"}`, "gzip")
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("value: ожидался 200, получен %d", res.StatusCode)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Errorf("ожидался Content-Type application/json, получен %q", ct)
+	}
+	if enc := res.Header.Get("Content-Encoding"); !strings.Contains(enc, "gzip") {
+		t.Errorf("ожидался Content-Encoding gzip, получен %q", enc)
+	}
+
+	zr, err := gzip.NewReader(res.Body)
+	if err != nil {
+		t.Fatalf("тело ответа не gzip: %v", err)
+	}
+	defer zr.Close()
+
+	body, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("чтение gzip-тела: %v", err)
+	}
+	var m struct {
+		ID    string   `json:"id"`
+		Type  string   `json:"type"`
+		Value *float64 `json:"value"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatalf("невалидный JSON в ответе: %s", err)
+	}
+	if m.ID != "gz" || m.Value == nil || *m.Value != 1.5 {
+		t.Errorf("неожиданное значение метрики: %s", body)
+	}
+
+	res = doGzipRequest(t, r, http.MethodGet, "/", "", "gzip")
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /: ожидался 200, получен %d", res.StatusCode)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Errorf("ожидался Content-Type text/html, получен %q", ct)
+	}
+	if enc := res.Header.Get("Content-Encoding"); !strings.Contains(enc, "gzip") {
+		t.Errorf("ожидался Content-Encoding gzip, получен %q", enc)
+	}
+
+	zr, err = gzip.NewReader(res.Body)
+	if err != nil {
+		t.Fatalf("HTML-ответ не gzip: %v", err)
+	}
+	defer zr.Close()
+	if _, err := io.ReadAll(zr); err != nil {
+		t.Fatalf("чтение gzip-тела HTML: %v", err)
+	}
+
+	res = doGzipRequest(t, r, http.MethodGet, "/", "", "")
+	defer res.Body.Close()
+
+	if enc := res.Header.Get("Content-Encoding"); enc != "" {
+		t.Errorf("без Accept-Encoding ожидалось отсутствие Content-Encoding, получен %q", enc)
 	}
 }

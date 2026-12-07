@@ -155,8 +155,14 @@ func (a *Agent) send() {
 	}
 
 	var buf bytes.Buffer
-	if err := service.JSONMarshal(&buf, metrics); err != nil {
+	gw := service.GzipWriter(&buf)
+	if err := service.JSONMarshal(gw, metrics); err != nil {
 		log.Printf("Ошибка при сериализации метрик: %v", err)
+		gw.Close()
+		return
+	}
+	if err := gw.Close(); err != nil {
+		log.Printf("Ошибка при сжатии метрик: %v", err)
 		return
 	}
 
@@ -166,6 +172,7 @@ func (a *Agent) send() {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {

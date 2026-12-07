@@ -35,6 +35,8 @@ func (s *Server) createRouter() http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.MiddlewareLogger)
+	r.Use(middleware.MiddlewareDecompressRequest)
+	r.Use(middleware.MiddlewareCompressResponse)
 
 	r.Get("/", hub.GetAllMetricsHandler)
 	r.Get("/value/{type}/{name}", hub.GetMetricHandler)
