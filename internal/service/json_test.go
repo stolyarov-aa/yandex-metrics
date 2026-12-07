@@ -26,12 +26,12 @@ func TestJsonUnmarshal_RoundTrip(t *testing.T) {
 			var out jsonTestItem
 			if tt.name == "массив" {
 				var batch []jsonTestItem
-				if err := JsonUnmarshal(strings.NewReader(tt.body), &batch); err != nil {
+				if err := JSONUnmarshal(strings.NewReader(tt.body), &batch); err != nil {
 					t.Fatalf("JsonUnmarshal error: %v", err)
 				}
 				out = batch[0]
 			} else {
-				if err := JsonUnmarshal(strings.NewReader(tt.body), &out); err != nil {
+				if err := JSONUnmarshal(strings.NewReader(tt.body), &out); err != nil {
 					t.Fatalf("JsonUnmarshal error: %v", err)
 				}
 			}
@@ -46,14 +46,14 @@ func TestJsonUnmarshal_SendBytes(t *testing.T) {
 	t.Parallel()
 
 	var out jsonTestItem
-	if err := JsonUnmarshal([]byte(`{"id":"B","value":7.0}`), &out); err != nil {
+	if err := JSONUnmarshal([]byte(`{"id":"B","value":7.0}`), &out); err != nil {
 		t.Fatalf("JsonUnmarshal(bytes) error: %v", err)
 	}
 	if out.ID != "B" || out.Value == nil || *out.Value != 7.0 {
 		t.Errorf("неожиданный результат: %+v", out)
 	}
 
-	if err := JsonUnmarshal(123, &out); err == nil {
+	if err := JSONUnmarshal(123, &out); err == nil {
 		t.Errorf("ожидалась ошибка на неподдерживаемом источнике")
 	}
 }
@@ -72,7 +72,7 @@ func TestJsonUnmarshal_CheckInvalid(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out jsonTestItem
-			if err := JsonUnmarshal(strings.NewReader(tt.body), &out); err == nil {
+			if err := JSONUnmarshal(strings.NewReader(tt.body), &out); err == nil {
 				t.Errorf("ожидалась ошибка на входе %q", tt.body)
 			}
 		})
@@ -84,7 +84,7 @@ func TestJsonMarshal(t *testing.T) {
 
 	var sb strings.Builder
 	v := 1.5
-	if err := JsonMarshal(&sb, jsonTestItem{ID: "W", Value: &v}); err != nil {
+	if err := JSONMarshal(&sb, jsonTestItem{ID: "W", Value: &v}); err != nil {
 		t.Fatalf("JsonMarshal error: %v", err)
 	}
 	if !strings.Contains(sb.String(), `"id":"W"`) {
@@ -92,7 +92,7 @@ func TestJsonMarshal(t *testing.T) {
 	}
 
 	var out jsonTestItem
-	if err := JsonUnmarshal(strings.NewReader(sb.String()), &out); err != nil {
+	if err := JSONUnmarshal(strings.NewReader(sb.String()), &out); err != nil {
 		t.Errorf("round-trip через JsonMarshal не удался: %v", err)
 	}
 }

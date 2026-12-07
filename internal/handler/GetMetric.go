@@ -36,7 +36,7 @@ func (h *HandlerHub) GetMetricHandler(w http.ResponseWriter, r *http.Request) {
 
 func (h *HandlerHub) GetMetricJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var m models.Metrics
-	if err := service.JsonUnmarshal(r.Body, &m); err != nil {
+	if err := service.JSONUnmarshal(r.Body, &m); err != nil {
 		http.Error(w, "некорректный JSON", http.StatusBadRequest)
 		return
 	}
@@ -69,5 +69,5 @@ func (h *HandlerHub) GetMetricJSONHandler(w http.ResponseWriter, r *http.Request
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	service.JsonMarshal(w, resp)
+	service.JSONMarshal(w, resp)
 }

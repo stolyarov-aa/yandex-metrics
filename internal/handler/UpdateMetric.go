@@ -68,13 +68,13 @@ func (h *HandlerHub) UpdateMetricJSONHandler(w http.ResponseWriter, r *http.Requ
 
 	metrics := []model.Metrics{}
 	if len(raw) > 0 && raw[0] == '[' {
-		if err := service.JsonUnmarshal(raw, &metrics); err != nil {
+		if err := service.JSONUnmarshal(raw, &metrics); err != nil {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
 			return
 		}
 	} else {
 		var m model.Metrics
-		if err := service.JsonUnmarshal(raw, &m); err != nil {
+		if err := service.JSONUnmarshal(raw, &m); err != nil {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
 			return
 		}

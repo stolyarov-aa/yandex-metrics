@@ -7,7 +7,7 @@ import (
 	gjson "github.com/goccy/go-json"
 )
 
-func JsonUnmarshal(src any, v any) error {
+func JSONUnmarshal(src any, v any) error {
 	var data []byte
 
 	switch s := src.(type) {
@@ -26,6 +26,6 @@ func JsonUnmarshal(src any, v any) error {
 	return gjson.Unmarshal(data, v)
 }
 
-func JsonMarshal(w io.Writer, v any) error {
+func JSONMarshal(w io.Writer, v any) error {
 	return gjson.NewEncoder(w).Encode(v)
 }

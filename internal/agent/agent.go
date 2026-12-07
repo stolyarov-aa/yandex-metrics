@@ -155,7 +155,7 @@ func (a *Agent) send() {
 	}
 
 	var buf bytes.Buffer
-	if err := service.JsonMarshal(&buf, metrics); err != nil {
+	if err := service.JSONMarshal(&buf, metrics); err != nil {
 		log.Printf("Ошибка при сериализации метрик: %v", err)
 		return
 	}
