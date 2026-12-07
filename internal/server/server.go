@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/stolyarov-aa/yandex-metrics/internal/handler"
+	"github.com/stolyarov-aa/yandex-metrics/internal/server/middleware"
 	"github.com/stolyarov-aa/yandex-metrics/internal/service"
 	"github.com/stolyarov-aa/yandex-metrics/internal/storage"
 )
@@ -33,9 +34,15 @@ func (s *Server) createRouter() http.Handler {
 
 	r := chi.NewRouter()
 
+	r.Use(middleware.MiddlewareLogger)
+
 	r.Get("/", hub.GetAllMetricsHandler)
 	r.Get("/value/{type}/{name}", hub.GetMetricHandler)
 	r.Post("/update/{type}/{name}/{value}", hub.UpdateMetricHandler)
+	r.Post("/update", hub.UpdateMetricJSONHandler)
+	r.Post("/update/", hub.UpdateMetricJSONHandler)
+	r.Post("/value", hub.GetMetricJSONHandler)
+	r.Post("/value/", hub.GetMetricJSONHandler)
 
 	return r
 }

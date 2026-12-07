@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -330,4 +331,41 @@ func TestRouterIsolated(t *testing.T) {
 
 	code, _ = doRequest(t, r2, http.MethodGet, "/value/counter/c")
 	assert.Equal(t, http.StatusNotFound, code)
+}
+
+func TestRouterJSON(t *testing.T) {
+	t.Parallel()
+
+	type want struct {
+		method string
+		path   string
+		code   int
+	}
+	tests := []struct {
+		name string
+		req  want
+	}{
+		{"JSON update без слэша", want{http.MethodPost, "/update", http.StatusNotFound}},
+		{"JSON update со слэшем", want{http.MethodPost, "/update/", http.StatusNotFound}},
+		{"JSON value без слэша", want{http.MethodPost, "/value", http.StatusNotFound}},
+		{"JSON value со слэшем", want{http.MethodPost, "/value/", http.StatusNotFound}},
+		{"GET на /update не зарегистрирован", want{http.MethodGet, "/update", http.StatusMethodNotAllowed}},
+		{"GET на /value не зарегистрирован", want{http.MethodGet, "/value", http.StatusMethodNotAllowed}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRouter(t)
+
+			req := httptest.NewRequest(test.req.method, test.req.path, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != test.req.code {
+				t.Errorf("ожидался статус %d, получено %d (Body: %s)", test.req.code, w.Code, w.Body.String())
+			}
+		})
+	}
 }
