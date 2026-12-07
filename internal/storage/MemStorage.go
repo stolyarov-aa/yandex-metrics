@@ -6,28 +6,28 @@ import (
 
 type MemStorage struct {
 	mu      sync.RWMutex
-	Gauge   map[string]float64
-	Counter map[string]int64
+	gauge   map[string]float64
+	counter map[string]int64
 }
 
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
-		Gauge:   make(map[string]float64),
-		Counter: make(map[string]int64),
+		gauge:   make(map[string]float64),
+		counter: make(map[string]int64),
 	}
 }
 
 func (s *MemStorage) SetGaugeMetric(name string, value float64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Gauge[name] = value
+	s.gauge[name] = value
 	return nil
 }
 
 func (s *MemStorage) GetGaugeMetric(name string) (float64, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	value, ok := s.Gauge[name]
+	value, ok := s.gauge[name]
 	return value, ok
 }
 
@@ -35,7 +35,7 @@ func (s *MemStorage) GetAllGaugeMetrics() map[string]float64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	retVal := make(map[string]float64)
-	for k, v := range s.Gauge {
+	for k, v := range s.gauge {
 		retVal[k] = v
 	}
 	return retVal
@@ -44,10 +44,10 @@ func (s *MemStorage) GetAllGaugeMetrics() map[string]float64 {
 func (s *MemStorage) AddCounterMetric(name string, value int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if val, ok := s.Counter[name]; ok {
-		s.Counter[name] = val + value
+	if val, ok := s.counter[name]; ok {
+		s.counter[name] = val + value
 	} else {
-		s.Counter[name] = value
+		s.counter[name] = value
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func (s *MemStorage) AddCounterMetric(name string, value int64) error {
 func (s *MemStorage) GetCounterMetric(name string) (int64, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	value, ok := s.Counter[name]
+	value, ok := s.counter[name]
 	return value, ok
 }
 
@@ -63,7 +63,7 @@ func (s *MemStorage) GetAllCounterMetrics() map[string]int64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	retVal := make(map[string]int64)
-	for k, v := range s.Counter {
+	for k, v := range s.counter {
 		retVal[k] = v
 	}
 	return retVal
