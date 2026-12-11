@@ -30,6 +30,7 @@ func (h *HandlerHub) GetAllMetricsHandler(w http.ResponseWriter, r *http.Request
 	}
 	html = html + "</body></html>"
 
+	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
 
 	fmt.Fprint(w, html)
