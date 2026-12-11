@@ -91,7 +91,6 @@ func TestMemStorage_ConcurrentAccess(t *testing.T) {
 	s := NewMemStorage()
 	var wg sync.WaitGroup
 
-	// Горутины для записи
 	for i := 0; i < 10; i++ {
 		wg.Add(1)
 		go func(i int) {

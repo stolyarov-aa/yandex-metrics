@@ -73,7 +73,7 @@ func TestParseFlags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ParseFlags(tt.host, tt.poll, tt.report, tt.args)
+			err := ParseFlags(tt.host, tt.poll, tt.report, nil, nil, nil, tt.args)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ParseFlags() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -151,7 +151,7 @@ func TestParseFlagsWithEnv(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			defer setEnv(t, tt.env)()
 
-			err := ParseFlags(tt.host, tt.poll, tt.report, tt.args)
+			err := ParseFlags(tt.host, tt.poll, tt.report, nil, nil, nil, tt.args)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ParseFlags() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -234,6 +234,189 @@ func TestParseEnvDuration(t *testing.T) {
 			}
 			if !tt.wantErr && val != tt.wantVal {
 				t.Errorf("parseEnvDuration() val = %d, want %d", val, tt.wantVal)
+			}
+		})
+	}
+}
+
+func TestParseServerFlags(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		wantErr     bool
+		checkHost   string
+		checkInterv int
+		checkFile   string
+		checkRest   bool
+	}{
+		{
+			name:        "значения по умолчанию",
+			args:        []string{},
+			checkHost:   "localhost:8080",
+			checkInterv: 300,
+			checkFile:   DefaultFileStoragePath,
+		},
+		{
+			name:        "все флаги заданы",
+			args:        []string{"-a", "127.0.0.1:9090", "-i", "5", "-f", "/tmp/x.json", "-r"},
+			checkHost:   "127.0.0.1:9090",
+			checkInterv: 5,
+			checkFile:   "/tmp/x.json",
+			checkRest:   true,
+		},
+		{
+			name:        "STORE_INTERVAL=0 допустим",
+			args:        []string{"-i", "0"},
+			checkHost:   "localhost:8080",
+			checkInterv: 0,
+			checkFile:   DefaultFileStoragePath,
+		},
+		{
+			name:    "отрицательный интервал",
+			args:    []string{"-i", "-1"},
+			wantErr: true,
+		},
+		{
+			name:    "лишние аргументы",
+			args:    []string{"extra"},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host := ""
+			interval := 0
+			file := ""
+			rest := false
+
+			err := ParseFlags(&host, nil, nil, &interval, &file, &rest, tt.args)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ParseFlags() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+
+			if !tt.wantErr {
+				if host != tt.checkHost {
+					t.Errorf("host = %q, want %q", host, tt.checkHost)
+				}
+				if interval != tt.checkInterv {
+					t.Errorf("interval = %d, want %d", interval, tt.checkInterv)
+				}
+				if file != tt.checkFile {
+					t.Errorf("file = %q, want %q", file, tt.checkFile)
+				}
+				if rest != tt.checkRest {
+					t.Errorf("restore = %v, want %v", rest, tt.checkRest)
+				}
+			}
+		})
+	}
+}
+
+func TestParseFlagsServerEnv(t *testing.T) {
+	tests := []struct {
+		name        string
+		env         map[string]string
+		args        []string
+		wantErr     bool
+		checkFile   string
+		checkInterv int
+		checkRest   bool
+	}{
+		{
+			name:        "FILE_STORAGE_PATH из окружения важнее флага",
+			env:         map[string]string{"FILE_STORAGE_PATH": "env.json"},
+			args:        []string{"-f", "flag.json"},
+			checkFile:   "env.json",
+			checkInterv: 300,
+		},
+		{
+			name:        "STORE_INTERVAL=0 из окружения",
+			env:         map[string]string{"STORE_INTERVAL": "0"},
+			args:        []string{},
+			checkFile:   DefaultFileStoragePath,
+			checkInterv: 0,
+		},
+		{
+			name:        "RESTORE=true из окружения",
+			env:         map[string]string{"RESTORE": "true"},
+			args:        []string{},
+			checkRest:   true,
+			checkInterv: 300,
+		},
+		{
+			name:    "некорректный RESTORE",
+			env:     map[string]string{"RESTORE": "abc"},
+			args:    []string{},
+			wantErr: true,
+		},
+		{
+			name:    "отрицательный STORE_INTERVAL из окружения",
+			env:     map[string]string{"STORE_INTERVAL": "-5"},
+			args:    []string{},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer setEnv(t, tt.env)()
+
+			host := ""
+			interval := 0
+			file := ""
+			rest := false
+
+			if err := ParseFlags(&host, nil, nil, &interval, &file, &rest, tt.args); (err != nil) != tt.wantErr {
+				t.Errorf("ParseFlags() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+
+			if !tt.wantErr {
+				if interval != tt.checkInterv {
+					t.Errorf("interval = %d, want %d", interval, tt.checkInterv)
+				}
+				if tt.checkFile != "" && file != tt.checkFile {
+					t.Errorf("file = %q, want %q", file, tt.checkFile)
+				}
+				if rest != tt.checkRest {
+					t.Errorf("restore = %v, want %v", rest, tt.checkRest)
+				}
+			}
+		})
+	}
+}
+
+func TestParseEnvNonNegativeInt(t *testing.T) {
+	tests := []struct {
+		name    string
+		envVal  string
+		wantVal int
+		wantOk  bool
+		wantErr bool
+	}{
+		{name: "пустая переменная", envVal: "", wantOk: false},
+		{name: "корректное значение", envVal: "10", wantVal: 10, wantOk: true},
+		{name: "нулевое значение", envVal: "0", wantVal: 0, wantOk: true},
+		{name: "некорректное значение", envVal: "abc", wantOk: true, wantErr: true},
+		{name: "отрицательное значение", envVal: "-5", wantVal: -5, wantOk: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			os.Setenv("TEST_ENV_NONNEG", tt.envVal)
+			defer os.Unsetenv("TEST_ENV_NONNEG")
+
+			ok, val, err := parseEnvInt("TEST_ENV_NONNEG")
+			if (err != nil) != tt.wantErr {
+				t.Errorf("parseEnvNonNegativeInt() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if ok != tt.wantOk {
+				t.Errorf("parseEnvNonNegativeInt() ok = %v, want %v", ok, tt.wantOk)
+			}
+			if !tt.wantErr && tt.wantOk && val != tt.wantVal {
+				t.Errorf("parseEnvNonNegativeInt() val = %d, want %d", val, tt.wantVal)
 			}
 		})
 	}

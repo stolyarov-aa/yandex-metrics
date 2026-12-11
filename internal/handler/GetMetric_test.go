@@ -117,7 +117,7 @@ func TestGetMetricHandler_Counter(t *testing.T) {
 		{
 			name:        "получение существующего counter (несколько инкрементов)",
 			metricName:  "testCounter2",
-			valuesToSet: []string{"5", "10", "5"}, // 5+10+5=20
+			valuesToSet: []string{"5", "10", "5"},
 			wantStatus:  http.StatusOK,
 			wantBody:    "20",
 		},

@@ -101,41 +101,6 @@ func (a *Agent) getMetrics() {
 	a.store.AddCounterMetric("PollCount", 1)
 }
 
-// func (a *Agent) send() {
-// 	fnSend := func(metricType, metricName, metricValue string) {
-// 		statusCode, err := a.sendMetric(metricType, metricName, metricValue)
-// 		if err != nil {
-// 			log.Printf("Ошибка при отправке %s-метрики %q: %v", metricType, metricName, err)
-// 		} else {
-// 			log.Printf("%s-метрика %q отправлена, статус: %d", metricType, metricName, statusCode)
-// 		}
-// 	}
-
-// 	for name, value := range a.store.GetAllGaugeMetrics() {
-// 		fnSend("gauge", name, strconv.FormatFloat(value, 'g', 10, 64))
-// 	}
-// 	for name, value := range a.store.GetAllCounterMetrics() {
-// 		fnSend("counter", name, strconv.FormatInt(value, 10))
-// 	}
-// }
-
-// func (a *Agent) sendMetric(metricType, metricName, metricValue string) (int, error) {
-// 	url := fmt.Sprintf("%s/update/%s/%s/%s", a.serverAddr, metricType, metricName, metricValue)
-// 	req, err := http.NewRequest("POST", url, nil)
-// 	if err != nil {
-// 		return 0, err
-// 	}
-// 	req.Header.Set("Content-Type", "text/plain")
-
-// 	resp, err := a.httpClient.Do(req)
-// 	if err != nil {
-// 		return 0, err
-// 	}
-// 	defer resp.Body.Close()
-
-// 	return resp.StatusCode, nil
-// }
-
 func (a *Agent) send() {
 	metrics := []models.Metrics{}
 

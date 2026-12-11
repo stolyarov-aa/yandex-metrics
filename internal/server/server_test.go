@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stolyarov-aa/yandex-metrics/internal/storage"
 )
 
 func doRequest(t *testing.T, h http.Handler, method, path string) (int, string) {
@@ -34,7 +36,7 @@ func doRequest(t *testing.T, h http.Handler, method, path string) (int, string) 
 func newTestRouter(t *testing.T) http.Handler {
 	t.Helper()
 
-	s, err := New("")
+	s, err := New("", storage.NewMemStorage(), nil, 0)
 	require.NoError(t, err)
 	require.NotNil(t, s)
 
@@ -103,7 +105,7 @@ func TestNew(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			s, err := New(test.host)
+			s, err := New(test.host, storage.NewMemStorage(), nil, 0)
 
 			if test.want.err {
 				assert.Error(t, err)
@@ -321,10 +323,10 @@ func TestRouterAllMetrics(t *testing.T) {
 	}
 }
 
-func TestRouterIsolated(t *testing.T) {
+func TestRouterSharedStore(t *testing.T) {
 	t.Parallel()
 
-	s, err := New("")
+	s, err := New("", storage.NewMemStorage(), nil, 0)
 	require.NoError(t, err)
 
 	r1, r2 := s.createRouter(), s.createRouter()
@@ -332,8 +334,9 @@ func TestRouterIsolated(t *testing.T) {
 	code, _ := doRequest(t, r1, http.MethodPost, "/update/counter/c/1")
 	require.Equal(t, http.StatusOK, code)
 
-	code, _ = doRequest(t, r2, http.MethodGet, "/value/counter/c")
-	assert.Equal(t, http.StatusNotFound, code)
+	code, body := doRequest(t, r2, http.MethodGet, "/value/counter/c")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "1", body)
 }
 
 func TestRouterJSON(t *testing.T) {
@@ -486,4 +489,25 @@ func TestRouterGzip(t *testing.T) {
 	if enc := res.Header.Get("Content-Encoding"); enc != "" {
 		t.Errorf("без Accept-Encoding ожидалось отсутствие Content-Encoding, получен %q", enc)
 	}
+}
+
+func TestServer_RestoredMetricsAvailable(t *testing.T) {
+	t.Parallel()
+
+	store := storage.NewMemStorage()
+	store.SetGaugeMetric("test", 123.45)
+
+	s, err := New("", store, nil, 0)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+
+	req := httptest.NewRequest(http.MethodPost, "/value/",
+		strings.NewReader(`{"id":"test","type":"gauge"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	s.createRouter().ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "123.45")
 }

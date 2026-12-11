@@ -28,7 +28,7 @@ func main() {
 	pollInterval := 0
 	reportInterval := 0
 
-	err := service.ParseFlags(&host, &pollInterval, &reportInterval, os.Args[1:])
+	err := service.ParseFlags(&host, &pollInterval, &reportInterval, nil, nil, nil, os.Args[1:])
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -68,3 +68,10 @@ func (s *MemStorage) GetAllCounterMetrics() map[string]int64 {
 	}
 	return retVal
 }
+
+func (s *MemStorage) SetCounterMetric(name string, value int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.counter[name] = value
+	return nil
+}
